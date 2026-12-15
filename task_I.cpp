@@ -1,21 +1,46 @@
-#include <iostream>
-#include <vector>
-#include <string>
 #include <algorithm>
+#include <iostream>
+#include <string>
+#include <vector>
 
-std::vector<std::vector<int>> mul(const std::vector<std::vector<int>>& A, const std::vector<std::vector<int>>& B, int mod) {
-    int S = A.size();
-    std::vector<std::vector<int>> C(S, std::vector<int>(S, 0));
-    for (int i = 0; i < S; ++i) {
-        for (int j = 0; j < S; ++j) {
+class Matrix {
+public:
+    explicit Matrix(int size)
+        : data_(size, std::vector<int>(size, 0)) {}
+
+    int size() const {
+        return static_cast<int>(data_.size());
+    }
+
+    std::vector<int>& operator[](int row) {
+        return data_[row];
+    }
+
+    const std::vector<int>& operator[](int row) const {
+        return data_[row];
+    }
+
+private:
+    std::vector<std::vector<int>> data_;
+};
+
+Matrix mul(const Matrix& left, const Matrix& right, int mod) {
+    int matrix_size = left.size();
+    Matrix result(matrix_size);
+
+    for (int row = 0; row < matrix_size; ++row) {
+        for (int column = 0; column < matrix_size; ++column) {
             long long sum = 0;
-            for (int k = 0; k < S; ++k) {
-                sum += static_cast<long long>(A[i][k] * B[k][j]);
+            for (int i = 0; i < matrix_size; ++i) {
+                sum += static_cast<long long>(
+                    left[row][i] * right[i][column]
+                );
             }
-            C[i][j] = sum % mod;
+            result[row][column] = sum % mod;
         }
     }
-    return C;
+
+    return result;
 }
 
 std::string subtract_one(std::string s) {
@@ -48,10 +73,7 @@ std::vector<int> to_binary(std::string s) {
     return bits;
 }
 
-int main() {
-    std::ios::sync_with_stdio(false);
-    std::cin.tie(nullptr);
-
+void solve() {
     std::string n_str;
     int m = 0, mod = 0;
     std::cin >> n_str >> m >> mod;
@@ -59,50 +81,63 @@ int main() {
     if (n_str == "1") {
         int ans = (1 << m) % mod;
         std::cout << ans << '\n';
-        return 0;
+        return;
     }
 
-    int S = 1 << m;
+    int state_count = 1 << m;
 
-    std::vector<std::vector<int>> T(S, std::vector<int>(S, 0));
-    for (int a = 0; a < S; ++a) {
-        for (int b = 0; b < S; ++b) {
+    Matrix transition_matrix(state_count);
+    for (int upper_mask = 0; upper_mask < state_count; ++upper_mask) {
+        for (int lower_mask = 0; lower_mask < state_count; ++lower_mask) {
             bool ok = true;
-            for (int j = 0; j + 1 < m; ++j) {
-                int a0 = (a >> j) & 1;
-                int a1 = (a >> (j + 1)) & 1;
-                int b0 = (b >> j) & 1;
-                int b1 = (b >> (j + 1)) & 1;
-                if (a0 == a1 && a1 == b0 && b0 == b1) {
+            for (int column = 0; column + 1 < m; ++column) {
+                int upper_left = (upper_mask >> column) & 1;
+                int upper_right = (upper_mask >> (column + 1)) & 1;
+                int lower_left = (lower_mask >> column) & 1;
+                int lower_right = (lower_mask >> (column + 1)) & 1;
+
+                if (upper_left == upper_right &&
+                    upper_right == lower_left &&
+                    lower_left == lower_right) {
                     ok = false;
                     break;
                 }
             }
-            T[a][b] = ok ? 1 : 0;
+            transition_matrix[upper_mask][lower_mask] = ok ? 1 : 0;
         }
     }
 
     std::string e_str = subtract_one(n_str);
     std::vector<int> bits = to_binary(e_str);
 
-    std::vector<std::vector<int>> R(S, std::vector<int>(S, 0));
-    for (int i = 0; i < S; ++i) R[i][i] = 1;
-    std::vector<std::vector<int>> B = T;
+    Matrix result_matrix(state_count);
+    for (int i = 0; i < state_count; ++i) {
+        result_matrix[i][i] = 1;
+    }
+    Matrix base_matrix = transition_matrix;
 
     for (int bit : bits) {
         if (bit) {
-            R = mul(R, B, mod);
+            result_matrix = mul(result_matrix, base_matrix, mod);
         }
-        B = mul(B, B, mod);
+        base_matrix = mul(base_matrix, base_matrix, mod);
     }
 
     long long total = 0;
-    for (int i = 0; i < S; ++i) {
-        for (int j = 0; j < S; ++j) {
-            total = (total + R[i][j]) % mod;
+    for (int row = 0; row < state_count; ++row) {
+        for (int column = 0; column < state_count; ++column) {
+            total = (total + result_matrix[row][column]) % mod;
         }
     }
 
     std::cout << total << '\n';
+}
+
+int main() {
+    std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);
+
+    solve();
+
     return 0;
 }
