@@ -73,7 +73,7 @@ std::vector<int> to_binary(std::string s) {
     return bits;
 }
 
-void solve() {
+void count_valid_territory_distributions() {
     std::string n_str;
     int m = 0, mod = 0;
     std::cin >> n_str >> m >> mod;
@@ -137,7 +137,7 @@ int main() {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
 
-    solve();
+    count_valid_territory_distributions();
 
     return 0;
 }
