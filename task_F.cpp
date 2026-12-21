@@ -1,8 +1,9 @@
-#include <iostream>
-#include <vector>
-#include <string>
-#include <queue>
 #include <algorithm>
+#include <iostream>
+#include <limits>
+#include <queue>
+#include <string>
+#include <vector>
 
 struct Edge {
     int to;
@@ -31,7 +32,7 @@ public:
         while (Bfs(source, sink)) {
             std::fill(next_.begin(), next_.end(), 0);
 
-            while (Dfs(source, sink, 10000) > 0) {
+            while (Dfs(source, sink, std::numeric_limits<int>::max()) > 0) {
             }
         }
     }
@@ -100,15 +101,9 @@ private:
     std::vector<int> next_;
 };
 
-int main() {
-    std::ios::sync_with_stdio(false);
-    std::cin.tie(nullptr);
-
-    int n = 0;
-    int m = 0;
-    std::cin >> n >> m;
-
-    std::vector<std::string> field(n);
+void RestoreField(std::vector<std::string>& field) {
+    int n = static_cast<int>(field.size());
+    int m = static_cast<int>(field[0].size());
 
     std::vector<int> rowCount(n, 0);
     std::vector<int> columnCount(m, 0);
@@ -116,8 +111,6 @@ int main() {
     std::vector<int> columnPlus(m, 0);
 
     for (int i = 0; i < n; ++i) {
-        std::cin >> field[i];
-
         for (int j = 0; j < m; ++j) {
             if (field[i][j] != 'X') {
                 ++rowCount[i];
@@ -169,7 +162,26 @@ int main() {
                 }
             }
         }
+    }
+}
 
+int main() {
+    std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);
+
+    int n = 0;
+    int m = 0;
+    std::cin >> n >> m;
+
+    std::vector<std::string> field(n);
+
+    for (int i = 0; i < n; ++i) {
+        std::cin >> field[i];
+    }
+
+    RestoreField(field);
+
+    for (int i = 0; i < n; ++i) {
         std::cout << field[i] << '\n';
     }
 
