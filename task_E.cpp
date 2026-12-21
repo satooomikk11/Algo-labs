@@ -5,14 +5,12 @@ class Graph {
 private:
     int vertexCount;
     std::vector<std::vector<int>> adjacencyList;
-    std::vector<std::vector<int>> reversedAdjacencyList;
 
 public:
-    Graph(int n) : vertexCount(n), adjacencyList(n + 1), reversedAdjacencyList(n + 1) {}
+    explicit Graph(int n) : vertexCount(n), adjacencyList(n) {}
 
     void addEdge(int from, int to) {
         adjacencyList[from].push_back(to);
-        reversedAdjacencyList[to].push_back(from);
     }
 
     int getVertexCount() const {
@@ -22,135 +20,157 @@ public:
     const std::vector<int>& getAdjacentVertices(int vertex) const {
         return adjacencyList[vertex];
     }
-
-    const std::vector<int>& getReversedAdjacentVertices(int vertex) const {
-        return reversedAdjacencyList[vertex];
-    }
 };
 
-class StronglyConnectedComponents {
+Graph reverseGraph(const Graph& graph) {
+    Graph reversed(graph.getVertexCount());
+
+    for (int v = 0; v < graph.getVertexCount(); ++v) {
+        for (int to : graph.getAdjacentVertices(v)) {
+            reversed.addEdge(to, v);
+        }
+    }
+
+    return reversed;
+}
+
+class OrderVisitor {
 private:
-    const Graph& graph;
-    std::vector<bool> used;
-    std::vector<int> nextEdge;
-    std::vector<int> order;
-    std::vector<int> component;
-    int componentCount;
-
-    void firstDfs(int start) {
-        std::vector<int> stack;
-        stack.push_back(start);
-        used[start] = true;
-
-        while (!stack.empty()) {
-            int v = stack.back();
-
-            const auto& adjacent = graph.getAdjacentVertices(v);
-
-            if (nextEdge[v] == static_cast<int>(adjacent.size())) {
-                order.push_back(v);
-                stack.pop_back();
-                continue;
-            }
-
-            int to = adjacent[nextEdge[v]++];
-
-            if (!used[to]) {
-                used[to] = true;
-                stack.push_back(to);
-            }
-        }
-    }
-
-    void buildOrder() {
-        int n = graph.getVertexCount();
-
-        for (int start = 1; start <= n; ++start) {
-            if (!used[start]) {
-                firstDfs(start);
-            }
-        }
-    }
-
-    void secondDfs(int start) {
-        std::vector<int> stack;
-        stack.push_back(start);
-        component[start] = componentCount;
-
-        while (!stack.empty()) {
-            int v = stack.back();
-            stack.pop_back();
-
-            const auto& adjacent = graph.getReversedAdjacentVertices(v);
-
-            for (int to : adjacent) {
-                if (component[to] == 0) {
-                    component[to] = componentCount;
-                    stack.push_back(to);
-                }
-            }
-        }
-    }
+    std::vector<int>& order;
 
 public:
-    explicit StronglyConnectedComponents(const Graph& graph)
-        : graph(graph),
-          used(graph.getVertexCount() + 1, false),
-          nextEdge(graph.getVertexCount() + 1, 0),
-          component(graph.getVertexCount() + 1, 0),
-          componentCount(0) {
-        order.reserve(graph.getVertexCount());
-    }
+    explicit OrderVisitor(std::vector<int>& order) : order(order) {}
 
-    void findComponents() {
-        buildOrder();
+    void discoverVertex(int) {}
 
-        for (int i = static_cast<int>(order.size()) - 1; i >= 0; --i) {
-            int start = order[i];
-
-            if (component[start] != 0) {
-                continue;
-            }
-
-            ++componentCount;
-            secondDfs(start);
-        }
-    }
-
-    int getComponentCount() const {
-        return componentCount;
-    }
-
-    const std::vector<int>& getComponents() const {
-        return component;
+    void finishVertex(int v) {
+        order.push_back(v);
     }
 };
 
-Graph readGraph(int& N, int& M) {
-    std::cin >> N >> M;
+class ComponentVisitor {
+private:
+    std::vector<int>& component;
+    int componentCount;
 
-    Graph graph(N);
+public:
+    ComponentVisitor(std::vector<int>& component, int componentCount) : component(component), componentCount(componentCount) {}
 
-    for (int i = 0; i < M; ++i) {
+    void discoverVertex(int v) {
+        component[v] = componentCount;
+    }
+
+    void finishVertex(int) {}
+};
+
+template <typename Visitor>
+void dfs(const Graph& graph, int start, std::vector<bool>& used, std::vector<int>& nextEdge, Visitor& visitor) {
+    std::vector<int> stack;
+    stack.push_back(start);
+    used[start] = true;
+    visitor.discoverVertex(start);
+
+    while (!stack.empty()) {
+        int v = stack.back();
+
+        const auto& adjacent = graph.getAdjacentVertices(v);
+
+        if (nextEdge[v] == static_cast<int>(adjacent.size())) {
+            visitor.finishVertex(v);
+            stack.pop_back();
+            continue;
+        }
+
+        int to = adjacent[nextEdge[v]++];
+
+        if (!used[to]) {
+            used[to] = true;
+            visitor.discoverVertex(to);
+            stack.push_back(to);
+        }
+    }
+}
+
+std::vector<int> buildOrder(const Graph& graph) {
+    int n = graph.getVertexCount();
+
+    std::vector<bool> used(n, false);
+    std::vector<int> nextEdge(n, 0);
+    std::vector<int> order;
+    order.reserve(n);
+
+    OrderVisitor visitor(order);
+
+    for (int start = 0; start < n; ++start) {
+        if (used[start]) {
+            continue;
+        }
+
+        dfs(graph, start, used, nextEdge, visitor);
+    }
+
+    return order;
+}
+
+struct SccResult {
+    int componentCount;
+    std::vector<int> component;
+};
+
+SccResult findComponents(const Graph& graph) {
+    int n = graph.getVertexCount();
+
+    std::vector<int> order = buildOrder(graph);
+    Graph reversed = reverseGraph(graph);
+
+    std::vector<bool> used(n, false);
+    std::vector<int> nextEdge(n, 0);
+    std::vector<int> component(n, -1);
+    int componentCount = 0;
+
+    for (int i = static_cast<int>(order.size()) - 1; i >= 0; --i) {
+        int start = order[i];
+
+        if (used[start]) {
+            continue;
+        }
+
+        ComponentVisitor visitor(component, componentCount);
+        dfs(reversed, start, used, nextEdge, visitor);
+
+        ++componentCount;
+    }
+
+    return {componentCount, component};
+}
+
+Graph readGraph() {
+    int n = 0, m = 0;
+    std::cin >> n >> m;
+
+    Graph graph(n);
+
+    for (int i = 0; i < m; ++i) {
         int from, to;
         std::cin >> from >> to;
 
-        graph.addEdge(from, to);
+        graph.addEdge(from - 1, to - 1);
     }
 
     return graph;
 }
 
-void printResult(const StronglyConnectedComponents& scc, int N) {
-    std::cout << scc.getComponentCount() << '\n';
+void printResult(const SccResult& result) {
+    std::cout << result.componentCount << '\n';
 
-    const auto& component = scc.getComponents();
+    const auto& component = result.component;
 
-    for (int v = 1; v <= N; ++v) {
-        if (v > 1) {
+    for (int v = 0; v < static_cast<int>(component.size()); ++v) {
+        if (v > 0) {
             std::cout << ' ';
         }
-        std::cout << component[v];
+
+        std::cout << component[v] + 1;
     }
     std::cout << '\n';
 }
@@ -159,13 +179,11 @@ int main() {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
 
-    int N, M;
-    Graph graph = readGraph(N, M);
+    Graph graph = readGraph();
 
-    StronglyConnectedComponents scc(graph);
-    scc.findComponents();
+    SccResult result = findComponents(graph);
 
-    printResult(scc, N);
+    printResult(result);
 
     return 0;
 }
