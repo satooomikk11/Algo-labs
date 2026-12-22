@@ -9,6 +9,216 @@
 #include <unordered_map>
 #include <vector>
 
+const int BOARD_SIDE = 4;
+const int BOARD_SIZE = BOARD_SIDE * BOARD_SIDE;
+const int MAX_NEIGHBORS = 4;
+const int BITS_PER_CELL = 4;
+const std::uint64_t CELL_MASK = (1ULL << BITS_PER_CELL) - 1;
+const int EMPTY_TILE = 0;
+const int GOAL_ZERO = BOARD_SIZE - 1;
+
+const int PATTERN_SIZE = 5;
+const int PATTERN_COUNT = 3;
+const std::uint32_t PATTERN_STATE_COUNT = 1u << (BITS_PER_CELL * (PATTERN_SIZE + 1));
+const unsigned char UNKNOWN_DISTANCE = 255;
+
+const int NO_PARENT = -1;
+const int INITIAL_CAPACITY = 100000;
+
+int getCell(std::uint64_t state, int pos) {
+    return static_cast<int>((state >> (BITS_PER_CELL * pos)) & CELL_MASK);
+}
+
+std::uint64_t setCell(std::uint64_t state, int pos, int value) {
+    int shift = BITS_PER_CELL * pos;
+    state &= ~(CELL_MASK << shift);
+    state |= static_cast<std::uint64_t>(value) << shift;
+    return state;
+}
+
+std::uint64_t makeGoalBoard() {
+    std::uint64_t board = 0;
+    for (int i = 0; i < GOAL_ZERO; ++i) {
+        board = setCell(board, i, i + 1);
+    }
+    return board;
+}
+
+const std::uint64_t GOAL_BOARD = makeGoalBoard();
+
+std::uint64_t moveZero(std::uint64_t board, int zero, int nextZero) {
+    int tile = getCell(board, nextZero);
+    board = setCell(board, zero, tile);
+    return setCell(board, nextZero, EMPTY_TILE);
+}
+
+int transpose(int pos) {
+    return (pos % BOARD_SIDE) * BOARD_SIDE + pos / BOARD_SIDE;
+}
+
+std::uint64_t readBoard(int& zero) {
+    std::uint64_t board = 0;
+
+    for (int i = 0; i < BOARD_SIZE; ++i) {
+        int tile = 0;
+        std::cin >> tile;
+        board = setCell(board, i, tile);
+
+        if (tile == EMPTY_TILE) {
+            zero = i;
+        }
+    }
+
+    return board;
+}
+
+bool isSolvable(std::uint64_t board, int zero) {
+    int inversions = 0;
+
+    for (int i = 0; i < BOARD_SIZE; ++i) {
+        int tile = getCell(board, i);
+        for (int j = 0; j < i; ++j) {
+            int prevTile = getCell(board, j);
+            if (tile != EMPTY_TILE && prevTile != EMPTY_TILE &&
+                prevTile > tile) {
+                ++inversions;
+            }
+        }
+    }
+
+    return (inversions + zero / BOARD_SIDE) % 2 != 0;
+}
+
+struct BoardNeighbors {
+    std::array<std::array<int, MAX_NEIGHBORS>, BOARD_SIZE> neighbors{};
+    std::array<std::array<char, MAX_NEIGHBORS>, BOARD_SIZE> moves{};
+    std::array<int, BOARD_SIZE> degree{};
+
+    void buildNeighbors() {
+        for (int i = 0; i < BOARD_SIZE; ++i) {
+            if (i >= BOARD_SIDE) {
+                neighbors[i][degree[i]] = i - BOARD_SIDE;
+                moves[i][degree[i]++] = 'D';
+            }
+            if (i < BOARD_SIZE - BOARD_SIDE) {
+                neighbors[i][degree[i]] = i + BOARD_SIDE;
+                moves[i][degree[i]++] = 'U';
+            }
+            if (i % BOARD_SIDE > 0) {
+                neighbors[i][degree[i]] = i - 1;
+                moves[i][degree[i]++] = 'R';
+            }
+            if (i % BOARD_SIDE < BOARD_SIDE - 1) {
+                neighbors[i][degree[i]] = i + 1;
+                moves[i][degree[i]++] = 'L';
+            }
+        }
+    }
+};
+
+class PatternDatabase {
+public:
+    void buildPatterns(const BoardNeighbors& boardNeighbors) {
+        for (int group = 0; group < PATTERN_COUNT; ++group) {
+            patterns_[group].assign(PATTERN_STATE_COUNT, UNKNOWN_DISTANCE);
+            std::uint32_t target = makePatternGoal(group);
+
+            std::deque<std::uint32_t> queue;
+            queue.push_back(target);
+            patterns_[group][target] = 0;
+
+            while (!queue.empty()) {
+                std::uint32_t current = queue.front();
+                queue.pop_front();
+                int zero = getCell(current, 0);
+                int distance = patterns_[group][current];
+
+                for (int i = 0; i < boardNeighbors.degree[zero]; ++i) {
+                    int nextZero = boardNeighbors.neighbors[zero][i];
+                    std::uint32_t next = setPatternPosition(current, 0, nextZero);
+                    int cost = 0;
+
+                    for (int j = 1; j <= PATTERN_SIZE; ++j) {
+                        if (getCell(current, j) == nextZero) {
+                            next = setPatternPosition(next, j, zero);
+                            cost = 1;
+                            break;
+                        }
+                    }
+
+                    int nextDistance = distance + cost;
+                    if (nextDistance < patterns_[group][next]) {
+                        patterns_[group][next] =
+                            static_cast<unsigned char>(nextDistance);
+                        if (cost == 0) {
+                            queue.push_front(next);
+                        } else {
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    int ManhattanHeuristic(std::uint64_t board, int zero) const {
+        std::array<std::uint32_t, PATTERN_COUNT> state{};
+        std::array<std::uint32_t, PATTERN_COUNT> transposedState{};
+        int manhattan = 0;
+
+        for (int group = 0; group < PATTERN_COUNT; ++group) {
+            state[group] = setPatternPosition(state[group], 0, zero);
+            transposedState[group] = setPatternPosition(transposedState[group], 0, transpose(zero));
+        }
+
+        for (int pos = 0; pos < BOARD_SIZE; ++pos) {
+            int tile = getCell(board, pos);
+            if (tile == EMPTY_TILE) {
+                continue;
+            }
+
+            int target = tile - 1;
+            manhattan += std::abs(pos / BOARD_SIDE - target / BOARD_SIDE) +
+                         std::abs(pos % BOARD_SIDE - target % BOARD_SIDE);
+
+            int group = target / PATTERN_SIZE;
+            int index = target % PATTERN_SIZE + 1;
+            state[group] = setPatternPosition(state[group], index, pos);
+
+            int mapped = transpose(target);
+            int transposedGroup = mapped / PATTERN_SIZE;
+            int transposedIndex = mapped % PATTERN_SIZE + 1;
+            transposedState[transposedGroup] = setPatternPosition(
+                transposedState[transposedGroup], transposedIndex, transpose(pos)
+            );
+        }
+
+        int h = 0;
+        int transposedH = 0;
+        for (int group = 0; group < PATTERN_COUNT; ++group) {
+            h += patterns_[group][state[group]];
+            transposedH += patterns_[group][transposedState[group]];
+        }
+        return std::max({h, transposedH, manhattan});
+    }
+
+private:
+    static std::uint32_t setPatternPosition(std::uint32_t state, int index, int pos) {
+        return static_cast<std::uint32_t>(setCell(state, index, pos));
+    }
+
+    static std::uint32_t makePatternGoal(int group) {
+        std::uint32_t target = setPatternPosition(0, 0, GOAL_ZERO);
+        for (int i = 0; i < PATTERN_SIZE; ++i) {
+            int tile = group * PATTERN_SIZE + i + 1;
+            target = setPatternPosition(target, i + 1, tile - 1);
+        }
+        return target;
+    }
+
+    std::array<std::vector<unsigned char>, PATTERN_COUNT> patterns_;
+};
+
 struct Node {
     std::uint64_t board;
     int parent;
@@ -35,132 +245,9 @@ struct Compare {
 };
 
 struct Solver {
-    std::array<std::array<int, 4>, 16> neighbors{};
-    std::array<std::array<char, 4>, 16> moves{};
-    std::array<int, 16> degree{};
-    std::array<std::vector<unsigned char>, 3> patterns;
-
-    static int transpose(int pos) {
-        return (pos % 4) * 4 + pos / 4;
-    }
-
-    void buildNeighbors() {
-        for (int i = 0; i < 16; ++i) {
-            if (i >= 4) {
-                neighbors[i][degree[i]] = i - 4;
-                moves[i][degree[i]++] = 'D';
-            }
-            if (i < 12) {
-                neighbors[i][degree[i]] = i + 4;
-                moves[i][degree[i]++] = 'U';
-            }
-            if (i % 4 > 0) {
-                neighbors[i][degree[i]] = i - 1;
-                moves[i][degree[i]++] = 'R';
-            }
-            if (i % 4 < 3) {
-                neighbors[i][degree[i]] = i + 1;
-                moves[i][degree[i]++] = 'L';
-            }
-        }
-    }
-
-    void buildPatterns() {
-        for (int group = 0; group < 3; ++group) {
-            patterns[group].assign(1u << 24, 255);
-            std::uint32_t target = 15;
-            for (int i = 0; i < 5; ++i) {
-                int tile = group * 5 + i + 1;
-                target |= static_cast<std::uint32_t>(tile - 1)
-                          << (4 * (i + 1));
-            }
-
-            std::deque<std::uint32_t> queue;
-            queue.push_back(target);
-            patterns[group][target] = 0;
-
-            while (!queue.empty()) {
-                std::uint32_t current = queue.front();
-                queue.pop_front();
-                int zero = current & 15u;
-                int distance = patterns[group][current];
-
-                for (int i = 0; i < degree[zero]; ++i) {
-                    int nextZero = neighbors[zero][i];
-                    std::uint32_t next = (current & ~15u) |
-                        static_cast<std::uint32_t>(nextZero);
-                    int cost = 0;
-
-                    for (int j = 1; j <= 5; ++j) {
-                        int shift = 4 * j;
-                        if (((current >> shift) & 15u) ==
-                            static_cast<std::uint32_t>(nextZero)) {
-                            next = (next & ~(15u << shift)) |
-                                (static_cast<std::uint32_t>(zero) << shift);
-                            cost = 1;
-                            break;
-                        }
-                    }
-
-                    int nextDistance = distance + cost;
-                    if (nextDistance < patterns[group][next]) {
-                        patterns[group][next] =
-                            static_cast<unsigned char>(nextDistance);
-                        if (cost == 0) {
-                            queue.push_front(next);
-                        } else {
-                            queue.push_back(next);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    int heuristic(std::uint64_t board, int zero) const {
-        std::array<std::uint32_t, 3> state{};
-        std::array<std::uint32_t, 3> transposedState{};
-        int manhattan = 0;
-
-        for (int group = 0; group < 3; ++group) {
-            state[group] = zero;
-            transposedState[group] = transpose(zero);
-        }
-
-        for (int pos = 0; pos < 16; ++pos) {
-            int tile = (board >> (4 * pos)) & 15u;
-            if (tile == 0) {
-                continue;
-            }
-
-            int target = tile - 1;
-            manhattan += std::abs(pos / 4 - target / 4) +
-                         std::abs(pos % 4 - target % 4);
-
-            int group = target / 5;
-            int shift = 4 * (target % 5 + 1);
-            state[group] |= static_cast<std::uint32_t>(pos) << shift;
-
-            int mapped = transpose(target);
-            int transposedGroup = mapped / 5;
-            int transposedShift = 4 * (mapped % 5 + 1);
-            transposedState[transposedGroup] |=
-                static_cast<std::uint32_t>(transpose(pos))
-                << transposedShift;
-        }
-
-        int h = 0;
-        int transposedH = 0;
-        for (int group = 0; group < 3; ++group) {
-            h += patterns[group][state[group]];
-            transposedH += patterns[group][transposedState[group]];
-        }
-        return std::max({h, transposedH, manhattan});
-    }
-
     static std::string restore(const std::vector<Node>& nodes, int id) {
         std::string answer;
-        while (nodes[id].parent != -1) {
+        while (nodes[id].parent != NO_PARENT) {
             answer.push_back(nodes[id].move);
             id = nodes[id].parent;
         }
@@ -168,17 +255,15 @@ struct Solver {
         return answer;
     }
 
-    std::string solve(std::uint64_t start, int startZero) const {
-        const std::uint64_t goal = 0x0FEDCBA987654321ULL;
+    std::string solve(std::uint64_t start, int startZero, const BoardNeighbors& boardNeighbors, const PatternDatabase& patternDatabase) const {
         std::vector<Node> nodes;
-        nodes.reserve(100000);
+        nodes.reserve(INITIAL_CAPACITY);
         std::unordered_map<std::uint64_t, int> best;
-        best.reserve(100000);
-        std::priority_queue<QueueItem,
-                            std::vector<QueueItem>, Compare> queue;
+        best.reserve(INITIAL_CAPACITY);
+        std::priority_queue<QueueItem, std::vector<QueueItem>, Compare> queue;
 
-        int startH = heuristic(start, startZero);
-        nodes.push_back({start, -1, 0, startH, startZero, ' '});
+        int startH = patternDatabase.ManhattanHeuristic(start, startZero);
+        nodes.push_back({start, NO_PARENT, 0, startH, startZero, ' '});
         best[start] = 0;
         queue.push({startH, startH, 0, 0});
 
@@ -189,19 +274,14 @@ struct Solver {
             if (item.g != current.g) {
                 continue;
             }
-            if (current.board == goal) {
+            if (current.board == GOAL_BOARD) {
                 return restore(nodes, item.id);
             }
 
-            for (int i = 0; i < degree[current.zero]; ++i) {
-                int nextZero = neighbors[current.zero][i];
-                int tile = (current.board >> (4 * nextZero)) & 15u;
-                
+            for (int i = 0; i < boardNeighbors.degree[current.zero]; ++i) {
+                int nextZero = boardNeighbors.neighbors[current.zero][i];
                 int nextG = current.g + 1;
-                
-                std::uint64_t nextBoard = current.board ^
-                    (static_cast<std::uint64_t>(tile) << (4 * current.zero)) ^
-                    (static_cast<std::uint64_t>(tile) << (4 * nextZero));
+                std::uint64_t nextBoard = moveZero(current.board, current.zero, nextZero);
 
                 auto it = best.find(nextBoard);
                 int nextId;
@@ -209,19 +289,18 @@ struct Solver {
 
                 if (it != best.end()) {
                     nextId = it->second;
-                    
+
                     if (nextG >= nodes[nextId].g) {
                         continue;
                     }
                     nodes[nextId].g = nextG;
                     nodes[nextId].parent = item.id;
-                    nodes[nextId].move = moves[current.zero][i];
+                    nodes[nextId].move = boardNeighbors.moves[current.zero][i];
                     nextH = nodes[nextId].h;
                 } else {
-                    nextH = heuristic(nextBoard, nextZero);
+                    nextH = patternDatabase.ManhattanHeuristic(nextBoard, nextZero);
                     nextId = static_cast<int>(nodes.size());
-                    nodes.push_back({nextBoard, item.id, nextG, nextH,
-                                     nextZero, moves[current.zero][i]});
+                    nodes.push_back({nextBoard, item.id, nextG, nextH, nextZero, boardNeighbors.moves[current.zero][i]});
                     best[nextBoard] = nextId;
                 }
                 queue.push({nextG + nextH, nextH, nextG, nextId});
@@ -235,37 +314,28 @@ int main() {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
 
-    std::uint64_t start = 0;
     int zero = 0;
-    int inversions = 0;
-    std::array<int, 16> board{};
+    std::uint64_t start = readBoard(zero);
 
-    for (int i = 0; i < 16; ++i) {
-        std::cin >> board[i];
-        start |= static_cast<std::uint64_t>(board[i]) << (4 * i);
-        if (board[i] == 0) {
-            zero = i;
-        }
-        for (int j = 0; j < i; ++j) {
-            if (board[i] != 0 && board[j] != 0 &&
-                board[j] > board[i]) {
-                ++inversions;
-            }
-        }
-    }
-
-    
-    if ((inversions + zero / 4) % 2 == 0) {
+    if (!isSolvable(start, zero)) {
         std::cout << -1 << '\n';
         return 0;
     }
 
-    Solver solver;
-    solver.buildNeighbors();
-    solver.buildPatterns();
+    if (start == GOAL_BOARD) {
+        std::cout << 0 << '\n' << '\n';
+        return 0;
+    }
 
-    std::string answer = solver.solve(start, zero);
-    if (answer.empty() && start != 0x0FEDCBA987654321ULL) {
+    BoardNeighbors boardNeighbors;
+    boardNeighbors.buildNeighbors();
+
+    PatternDatabase patternDatabase;
+    patternDatabase.buildPatterns(boardNeighbors);
+
+    Solver solver;
+    std::string answer = solver.solve(start, zero, boardNeighbors, patternDatabase);
+    if (answer.empty()) {
         std::cout << -1 << '\n';
     } else {
         std::cout << answer.size() << '\n';
